@@ -44,6 +44,25 @@ namespace MusicBoxMod
     // 游戏版本较旧没有这套通道时只在日志里说明，不自带弹窗）。任何失败都只在日志里说明，不打扰玩家。
     public sealed partial class MusicBoxEntry : IXWModRuntimeEntry
     {
+        // 宿主不同版本将 Instance 公开为字段或属性。只缓存读取方式，切换场景后要取当前实例。
+        private static class HostInstance<T> where T : class
+        {
+            public static readonly Func<T> Read = Bind();
+
+            private static Func<T> Bind()
+            {
+                const System.Reflection.BindingFlags flags =
+                    System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.Static;
+                var getter = typeof(T).GetProperty("Instance", flags)?.GetMethod;
+                if (getter != null)
+                    return getter.CreateDelegate<Func<T>>();
+
+                var field = typeof(T).GetField("Instance", flags)
+                    ?? throw new MissingMemberException(typeof(T).FullName, "Instance");
+                return () => (T)field.GetValue(null);
+            }
+        }
+
         private const string BgmRootVirtualPath = "user://MusicBox";
         private static string _androidBgmRoot;
 
@@ -805,7 +824,7 @@ namespace MusicBoxMod
 
         private bool SetMusicKey(string key, AudioStream stream)
         {
-            var manager = ResourceManager.Instance;
+            var manager = HostInstance<ResourceManager>.Read();
             if (string.IsNullOrWhiteSpace(key) || stream == null || manager == null)
                 return false;
 
@@ -831,7 +850,7 @@ namespace MusicBoxMod
 
         private void RestoreMusicKeys(List<string> keys)
         {
-            var manager = ResourceManager.Instance;
+            var manager = HostInstance<ResourceManager>.Read();
             if (manager == null)
                 return;
             foreach (string key in keys)
@@ -862,8 +881,8 @@ namespace MusicBoxMod
         {
             if (string.IsNullOrWhiteSpace(key))
                 return false;
-            var audio = AudioManager.Instance;
-            var manager = ResourceManager.Instance;
+            var audio = HostInstance<AudioManager>.Read();
+            var manager = HostInstance<ResourceManager>.Read();
             if (audio == null || manager == null
                 || !manager.AUDIOS.TryGetValue(key, out Resource resource)
                 || resource is not AudioStream stream)
@@ -893,7 +912,7 @@ namespace MusicBoxMod
         {
             try
             {
-                var member = AudioManager.Instance?.MemberFind(key, AudioManagerEnum.TYPE.MUSIC);
+                var member = HostInstance<AudioManager>.Read()?.MemberFind(key, AudioManagerEnum.TYPE.MUSIC);
                 if (GodotObject.IsInstanceValid(member))
                 {
                     member.Stop();
@@ -1180,7 +1199,7 @@ namespace MusicBoxMod
         {
             if (!_running || _resumeWatchFailed || _appliedMusicKeys.Count == 0)
                 return;
-            AudioManager audio = AudioManager.Instance;
+            AudioManager audio = HostInstance<AudioManager>.Read();
             if (audio == null
                 || !audio.audioMemberDictionary.TryGetValue(AudioManagerEnum.TYPE.MUSIC, out Dictionary<string, AudioStreamPlayerMember> players))
                 return;
@@ -1280,7 +1299,7 @@ namespace MusicBoxMod
 
         private void ApplySceneSwap(SceneSwap swap)
         {
-            var manager = ResourceManager.Instance;
+            var manager = HostInstance<ResourceManager>.Read();
             if (manager == null || swap.Applied)
                 return;
             swap.HasOriginal = manager.AUDIOS.TryGetValue(swap.GameKey, out Resource original);
@@ -1292,7 +1311,7 @@ namespace MusicBoxMod
 
         private void RestoreSceneSwap(SceneSwap swap)
         {
-            var manager = ResourceManager.Instance;
+            var manager = HostInstance<ResourceManager>.Read();
             if (manager == null || !swap.Applied)
                 return;
             if (manager.AUDIOS.TryGetValue(swap.GameKey, out Resource current) && ReferenceEquals(current, swap.Stream))
@@ -1309,7 +1328,7 @@ namespace MusicBoxMod
 
         private void StartDialogMusic(DialogHook hook)
         {
-            var audio = AudioManager.Instance;
+            var audio = HostInstance<AudioManager>.Read();
             if (audio == null)
                 return;
             try
@@ -1327,7 +1346,7 @@ namespace MusicBoxMod
 
         private void RestoreDialogMusic(DialogHook hook)
         {
-            var audio = AudioManager.Instance;
+            var audio = HostInstance<AudioManager>.Read();
             if (audio == null || string.IsNullOrEmpty(hook.RestoreKey))
                 return;
             try

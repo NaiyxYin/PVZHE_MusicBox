@@ -17,7 +17,7 @@ namespace MusicBoxMod
         }
         private bool BlockingPlayerDialog(string screen)
         {
-            if (!(DialogManager.Instance?.HasOpenDialogs ?? false)) return false;
+            if (!(HostInstance<DialogManager>.Read()?.HasOpenDialogs ?? false)) return false;
             if (screen != "Shop" && screen != "Almanac") return true;
             foreach (Node node in _playerDialogs.Keys)
                 if (GodotObject.IsInstanceValid(node) && node.IsInsideTree() && !node.IsQueuedForDeletion()
@@ -35,7 +35,7 @@ namespace MusicBoxMod
         }
         private PlayerContext CurrentPlayerContext()
         {
-            if (!_running || SceneManager.Instance == null || SceneManager.Instance.isLoading) return null;
+            if (!_running || HostInstance<SceneManager>.Read() == null || HostInstance<SceneManager>.Read().isLoading) return null;
             switch (SceneManager.CurrentScene)
             {
                 case "MainMenu":

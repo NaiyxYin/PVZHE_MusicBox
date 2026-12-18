@@ -33,7 +33,7 @@ namespace MusicBoxMod
             private bool TransitionReady()
             {
                 if (!transitioning) return true;
-                if (SceneManager.Instance == null || SceneManager.Instance.isLoading) return false;
+                if (HostInstance<SceneManager>.Read() == null || HostInstance<SceneManager>.Read().isLoading) return false;
                 Node next = ReadySceneRoot(SceneManager.CurrentScene);
                 if (next == null || ReferenceEquals(next, transitionSource)) return false;
                 transitioning = false; transitionSource = null; context = null; active = false;
@@ -66,7 +66,7 @@ namespace MusicBoxMod
             private bool NormalAudioReset()
             {
                 if (!GodotObject.IsInstanceValid(player) || player.IsQueuedForDeletion() || player.Stream == null) return true;
-                if (ResourceManager.Instance == null || !ResourceManager.Instance.AUDIOS.TryGetValue(context.Key, out Resource current)) return true;
+                if (HostInstance<ResourceManager>.Read() == null || !HostInstance<ResourceManager>.Read().AUDIOS.TryGetValue(context.Key, out Resource current)) return true;
                 // A host refresh can replace our private playlist copy with its original stream.
                 if (ReferenceEquals(current, registry) && ReferenceEquals(player.Stream, current)) return true;
                 // A known MusicBox scene/configuration update is not an external takeover.

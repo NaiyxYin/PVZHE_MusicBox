@@ -113,7 +113,7 @@ namespace MusicBoxMod
             public string OwnedKey => context?.Key;
             public bool IsDisposed => disposed;
             public bool OwnsPlayback => GodotObject.IsInstanceValid(player) && ReferenceEquals(player.Stream, expected)
-                && ResourceManager.Instance != null && ResourceManager.Instance.AUDIOS.TryGetValue(context?.Key ?? "", out Resource current)
+                && HostInstance<ResourceManager>.Read() != null && HostInstance<ResourceManager>.Read().AUDIOS.TryGetValue(context?.Key ?? "", out Resource current)
                 && ReferenceEquals(current, registry);
 
             public MenuPlayer(MusicBoxEntry owner, XWModUiSurface surface)
@@ -195,7 +195,7 @@ namespace MusicBoxMod
                 tree = parent.GetTree(); window = parent.GetWindow();
                 parent.Resized += OnParentResized; window.FocusExited += CancelGesture;
                 InstallPointerIsolation(root);
-                tree.ProcessFrame += Tick; SceneManager.Instance.OnSceneChange += SceneChanging;
+                tree.ProcessFrame += Tick; HostInstance<SceneManager>.Read().OnSceneChange += SceneChanging;
                 previousTick = Time.GetTicksMsec(); Layout(); Tick();
             }
 
@@ -280,7 +280,7 @@ namespace MusicBoxMod
                     bool interactive = CanInteract();
                     if (!interactive) CloseAndroidChoices();
                     root.ProcessMode = interactive ? Node.ProcessModeEnum.Always : Node.ProcessModeEnum.Disabled;
-                    var dialogCanvas = DialogManager.Instance?.GetNodeOrNull<CanvasLayer>("DialogLayer");
+                    var dialogCanvas = HostInstance<DialogManager>.Read()?.GetNodeOrNull<CanvasLayer>("DialogLayer");
                     int modalLayer = dialogCanvas?.Layer ?? 100;
                     int wantedLayer = context.Screen == "MainMenu" ? 1 : 20;
                     if (owner.PlayerAlwaysOnTop()) wantedLayer = Math.Max(wantedLayer, modalLayer - 1);
@@ -332,11 +332,11 @@ namespace MusicBoxMod
             private void Acquire()
             {
                 if (!Available() || blocked || context == null) return;
-                var found = AudioManager.Instance?.MemberFind(context.Key, AudioManagerEnum.TYPE.MUSIC);
+                var found = HostInstance<AudioManager>.Read()?.MemberFind(context.Key, AudioManagerEnum.TYPE.MUSIC);
                 if (!GodotObject.IsInstanceValid(found) || found.IsQueuedForDeletion() || found.Stream == null) return;
                 if (!found.Playing && !found.StreamPaused && !startRequested) return;
                 player = found; expected = player.Stream;
-                ResourceManager.Instance.AUDIOS.TryGetValue(context.Key, out registry);
+                HostInstance<ResourceManager>.Read().AUDIOS.TryGetValue(context.Key, out registry);
                 originalPaused = player.StreamPaused; originalVolume = player.VolumeDb;
                 originalProcessMode = player.ProcessMode;
                 bool enginePaused = tree.Paused && originalProcessMode == Node.ProcessModeEnum.Pausable;
@@ -542,7 +542,7 @@ namespace MusicBoxMod
                 CloseAndroidChoices(); ReleaseInputShield(); Release(); gesture.Cancel(); disposed = true;
                 tree.ProcessFrame -= Tick;
                 if (GodotObject.IsInstanceValid(window)) window.FocusExited -= CancelGesture;
-                if (SceneManager.Instance != null) SceneManager.Instance.OnSceneChange -= SceneChanging;
+                if (HostInstance<SceneManager>.Read() != null) HostInstance<SceneManager>.Read().OnSceneChange -= SceneChanging;
                 if (GodotObject.IsInstanceValid(parent)) parent.Resized -= OnParentResized;
                 if (GodotObject.IsInstanceValid(layer)) layer.QueueFree();
                 if (ReferenceEquals(owner._menuPlayer, this)) owner._menuPlayer = null;

@@ -1,4 +1,5 @@
 # 构建产物与本地缓存
+.build/backups/
 .build/bin/
 .build/obj/
 .build/**/bin/

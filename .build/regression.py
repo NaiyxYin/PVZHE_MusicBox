@@ -20,6 +20,7 @@ def region(start, end):
 
 
 body = "\n".join([
+    region("        private static class HostInstance", "        private const string BgmRootVirtualPath"),
     region("        private static readonly (string Setting, string Screen)[] ScreenSettings", "        private enum ScreenMode"),
     region("        private static IEnumerable<string> EnumerateFiles", "        // 能不能被游戏读出来"),
     region("        private static string MusicStamp()", "        // ---------- 面板选项 -> 音频 ----------"),
@@ -167,6 +168,8 @@ class Regression
     readonly FakeContext _context = new();
     void WarnOnce(string identity, string message) { }
 __BODY__
+    sealed class Legacy { public static Legacy Instance; }
+    sealed class Current { public static Current Instance { get; set; } }
     static void Require(bool condition) { if (!condition) throw new Exception("assertion failed"); }
     static int Main(string[] args)
     {
@@ -177,6 +180,17 @@ __BODY__
             try { check(); }
             catch (Exception e) { bad++; Console.WriteLine("FAIL " + name + ": " + e.Message); }
         }
+        Test("host Instance field", () => {
+            Require(HostInstance<Legacy>.Read() == null);
+            Legacy.Instance = new Legacy();
+            Require(HostInstance<Legacy>.Read() == Legacy.Instance);
+        });
+        Test("host Instance property", () => {
+            Current.Instance = new Current();
+            Require(HostInstance<Current>.Read() == Current.Instance);
+            Current.Instance = null;
+            Require(HostInstance<Current>.Read() == null);
+        });
         var subject = new Regression();
         string root = Path.Combine(args[0], "fixtures-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(root);
