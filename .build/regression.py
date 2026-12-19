@@ -103,6 +103,7 @@ transport = transport.replace("__METHODS__", "\n".join([
 ]))
 gesture_source = (proj / "Scripts/MusicBoxPlayerGesture.cs").read_text(encoding="utf-8")
 body += method(gesture_source, "        private sealed class PlayerDragGesture")
+body += method(source, "        private static void ReplaceMusicStream")
 body += transport
 body += method(source, "        private static string BgmRootPath")
 if "--legacy-rebind" in sys.argv:
@@ -168,6 +169,17 @@ class Regression
     readonly FakeContext _context = new();
     void WarnOnce(string identity, string message) { }
 __BODY__
+    sealed class AudioStream { }
+    sealed class AudioStreamPlayerMember
+    {
+        public bool Playing, StreamPaused;
+        public int Starts;
+        AudioStream stream;
+        public AudioStream Stream { get => stream; set { Stop(); stream = value; } }
+        public bool IsPlaying() => Playing;
+        public void Stop() { Playing = StreamPaused = false; }
+        public void Play(float position) { Require(position == 0); Playing = true; Starts++; }
+    }
     sealed class Legacy { public static Legacy Instance; }
     sealed class Current { public static Current Instance { get; set; } }
     static void Require(bool condition) { if (!condition) throw new Exception("assertion failed"); }
@@ -191,6 +203,14 @@ __BODY__
             Current.Instance = null;
             Require(HostInstance<Current>.Read() == null);
         });
+        foreach (var (playing, paused) in new[] { (true, false), (true, true), (false, false) })
+            Test($"stream switch playing={playing} paused={paused}", () => {
+                var player = new AudioStreamPlayerMember { Stream = new AudioStream(), Playing = playing, StreamPaused = paused };
+                var song = new AudioStream();
+                ReplaceMusicStream(player, song);
+                Require(player.Stream == song && player.Playing == playing && player.StreamPaused == paused);
+                Require(player.Starts == (playing ? 1 : 0));
+            });
         var subject = new Regression();
         string root = Path.Combine(args[0], "fixtures-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(root);

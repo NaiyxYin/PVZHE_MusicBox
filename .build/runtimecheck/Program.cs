@@ -65,13 +65,30 @@ try
         if (!ResolveRef(mod, h, out _)) missing.Add("TYPE [" + assembly + "] " + RefName(mod, h));
     }
     string Shape(MetadataReader r, BlobHandle signature, string name)
-    { var b = r.GetBlobReader(signature); var h = b.ReadSignatureHeader(); int arity = h.IsGeneric ? b.ReadCompressedInteger() : 0; return name + "/generic=" + arity + "/args=" + b.ReadCompressedInteger(); }
+    {
+        var b = r.GetBlobReader(signature);
+        var h = b.ReadSignatureHeader();
+        int arity = h.IsGeneric ? b.ReadCompressedInteger() : 0;
+        int count = b.ReadCompressedInteger();
+        string shape = name + "/generic=" + arity + "/args=" + count;
+        // Primitive-only constructors have no assembly-local type tokens. Distinguish
+        // e.g. (string, string) from (string, Exception) even with the same arity.
+        if (name == ".ctor" && b.RemainingBytes == count + 1)
+        {
+            var codes = b.ReadBytes(b.RemainingBytes);
+            if (codes.All(c => c is >= 1 and <= 14 or 24 or 25 or 28))
+                return shape + "/types=" + Convert.ToHexString(codes);
+        }
+        return shape;
+    }
     bool HasMethod((MetadataReader Reader, TypeDefinitionHandle Handle) entry, string shape, HashSet<string> visited)
     {
         string identity = entry.Reader.GetString(entry.Reader.GetAssemblyDefinition().Name) + "|" + DefName(entry.Reader, entry.Handle);
         if (!visited.Add(identity)) return false; var type = entry.Reader.GetTypeDefinition(entry.Handle);
         foreach (var h in type.GetMethods())
         { var m = entry.Reader.GetMethodDefinition(h); if (Shape(entry.Reader, m.Signature, entry.Reader.GetString(m.Name)) == shape) return true; }
+        // Constructors cannot be inherited from a base class.
+        if (shape.StartsWith(".ctor/", StringComparison.Ordinal) || shape.StartsWith(".cctor/", StringComparison.Ordinal)) return false;
         if (type.BaseType.Kind == HandleKind.TypeReference && ResolveRef(entry.Reader, (TypeReferenceHandle)type.BaseType, out var parent)) return HasMethod(parent, shape, visited);
         if (type.BaseType.Kind == HandleKind.TypeDefinition) return HasMethod((entry.Reader, (TypeDefinitionHandle)type.BaseType), shape, visited);
         return false;

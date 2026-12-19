@@ -58,7 +58,7 @@ namespace MusicBoxMod
                     return getter.CreateDelegate<Func<T>>();
 
                 var field = typeof(T).GetField("Instance", flags)
-                    ?? throw new MissingMemberException(typeof(T).FullName, "Instance");
+                    ?? throw new InvalidOperationException(typeof(T).FullName + ".Instance 不可用");
                 return () => (T)field.GetValue(null);
             }
         }
@@ -889,22 +889,34 @@ namespace MusicBoxMod
                 return false;
             try
             {
-                AudioStreamPlayerMember member = audio.MemberFind(key, AudioManagerEnum.TYPE.MUSIC);
-                if (!GodotObject.IsInstanceValid(member))
-                    return false;
+                // 0.35 的 MemberFind 会先替换 Stream 并停止播放。这里只刷新已有播放器。
+                if (!audio.audioMemberDictionary.TryGetValue(AudioManagerEnum.TYPE.MUSIC, out var members)
+                    || !members.TryGetValue(key, out var member) || !GodotObject.IsInstanceValid(member))
+                    return true;
                 if (ReferenceEquals(member.Stream, stream))
                     return true;
                 bool wasPlaying = member.IsPlaying();
-                member.Stop();
-                member.Stream = stream;
+                ReplaceMusicStream(member, stream);
                 if (wasPlaying)
-                    member.Play();
+                    _context?.Log($"切换音频 {key}：播放={member.IsPlaying()}，暂停={member.StreamPaused}，时长={stream.GetLength():F2}s");
                 return true;
             }
             catch (Exception exception)
             {
                 _context?.Warn($"刷新播放器缓存失败 {key}：{exception.GetBaseException().Message}");
                 return false;
+            }
+        }
+
+        private static void ReplaceMusicStream(AudioStreamPlayerMember member, AudioStream stream)
+        {
+            bool playing = member.IsPlaying(), paused = member.StreamPaused;
+            member.Stop();
+            member.Stream = stream;
+            if (playing)
+            {
+                member.Play(0);
+                member.StreamPaused = paused;
             }
         }
 

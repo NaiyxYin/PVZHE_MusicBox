@@ -246,7 +246,7 @@ namespace MusicBoxMod
             }
             public void Suspend() { CloseAndroidChoices(); CancelGesture(); Release(); active = false; }
             public void ResetPlayback(bool resetHistory = true)
-            { Release(); if (resetHistory) playbackHistory.Reset(); choice = null; resumePosition = 0; paused = false; blocked = false; libraryStamp = ""; }
+            { Release(); startRequested = false; if (resetHistory) playbackHistory.Reset(); choice = null; resumePosition = 0; paused = false; blocked = false; libraryStamp = ""; }
             public void RefreshVisibility()
             {
                 bool show = owner.MenuPlayerVisible();
@@ -293,6 +293,7 @@ namespace MusicBoxMod
                     float target = expanded ? 1 : 0;
                     if (openProgress != target)
                     { openProgress = Mathf.MoveToward(openProgress, target, delta / .20f); Layout(); }
+                    title.Text = choice ?? (context.Label + " · 原版音乐");
                     if (OwnsPlayback)
                     {
                         RememberPlayback();
@@ -310,9 +311,16 @@ namespace MusicBoxMod
                         if (!seeking) seek.Value = position;
                         updating = false;
                         time.Text = FormatTime(position) + "   /   " + FormatTime(length);
-                        title.Text = choice ?? (context.Label + " · 原版音乐");
                     }
-                    else { seek.Editable = false; state.Text = "未在播放"; }
+                    else
+                    {
+                        seeking = false; ratio = 0;
+                        seek.Editable = false; seek.SetValueNoSignal(0);
+                        time.Text = "00:00   /   --:--";
+                        toggle.Text = "播放"; miniToggle.Text = "▶";
+                        state.Text = "未在播放"; hint.Text = "点击播放";
+                        status.Text = blocked ? "音乐来源发生变化，点击播放可重新同步" : "点击播放当前选曲";
+                    }
                     ring.QueueRedraw();
                 }
                 catch (Exception e) { owner.WarnOnce("播放器组件", "播放器组件已停用：" + e.GetBaseException().Message); Dispose(); }
@@ -345,6 +353,7 @@ namespace MusicBoxMod
                 boundTrack = TrackIdentity();
                 player.StreamPaused = paused; ApplyVolume(); AttachPlaylist(); RestoreBookmark();
                 if (startRequested) { startRequested = false; playlistEnded = false; player.Play(0); player.StreamPaused = false; }
+                owner._context?.Log($"播放器已绑定 {context.Screen}：{owner.ConfiguredMenuTrack(context.Setting)}，播放={player.Playing}，暂停={player.StreamPaused}，时长={player.Stream.GetLength():F2}s");
                 status.Text = "切歌直接保存至当前界面配置";
             }
             private void ApplyVolume()
@@ -400,13 +409,12 @@ namespace MusicBoxMod
             private void TogglePause()
             {
                 if (!CanInteract()) return;
-                if (blocked)
+                if (!OwnsPlayback)
                 {
                     ResetPlayback(); owner.Reload(); startRequested = true; Tick();
                     status.Text = OwnsPlayback ? "已重新同步当前界面音乐" : "正在等待界面音乐就绪";
                     return;
                 }
-                if (!OwnsPlayback) return;
                 if (!player.Playing) { playlistEnded = false; player.Play(resumePosition); player.StreamPaused = false; } else player.StreamPaused = !player.StreamPaused;
                 paused = player.StreamPaused;
             }
