@@ -61,18 +61,14 @@ out.append("ID: %s  NAME: %s" % (man["id"], man["name"]))
 out.append("SCRIPTS: %s  ENTRY: %s" % (",".join(man["scripts"]), man["runtimeEntryType"]))
 check("NO_OLD_NAME", (old_name not in man_raw and old_name not in body.encode("utf-8")))
 check("DLL_IS_NEW_TYPE", (b"MusicBoxMod" in dll and b"CFMusic" not in dll))
-# 更新检测只有 GitHub 这一条自主渠道（官网那条由游戏自己发请求），按严格 semver 比。这几个标记不在 DLL 里就说明改动没编进包。
-# 只查类型成员名——它们进的是 UTF-8 元数据；字符串字面量存在 UTF-16 堆里，按字节搜是搜不到的。
-check("DLL_HAS_RELEASE_FEED", (b"TryReadReleaseRecord" in dll and b"UpdateFeedHeaders" in dll
-                                         and b"IsStrictSemVer" in dll and b"ComparePrerelease" in dll))
-# 「关于」页那个渠道下拉必须正好是关闭/官网/Github 三项、按这个顺序；老的 enableUpdateCheck 开关不能再回来。
-chan = next((s for s in man["settings"] if s.get("key") == "updateChannel"), None)
-out.append("UPDATE_CHANNEL_ITEMS: %s" % (",".join(o["value"] for o in chan["options"]) if chan else "缺失"))
-check("UPDATE_CHANNEL_THREE", (chan is not None
-    and [o["value"] for o in chan["options"]] == ["off", "official", "github"]
-    and all(o.get("label") for o in chan["options"])))
-out.append("UPDATE_CHANNEL_DEFAULT: %s" % (chan.get("default") if chan else "缺失"))
-check("NO_LEGACY_UPDATE_TOGGLE", (not any(s.get("key") == "enableUpdateCheck" for s in man["settings"])))
+# 版本检查由宿主按 postId 完成。检查最终包，防止旧 DLL 或旧清单混入。
+check("NO_UPDATE_CHANNEL", not any(s["key"] in ("updateChannel", "enableUpdateCheck") for s in man["settings"]))
+check("NO_UPDATE_SCRIPT", "Scripts/MusicBoxUpdate.cs" not in man["scripts"])
+check("NO_UPDATE_CAPABILITIES", not set(man.get("requiredCapabilities", [])) &
+      {"update-notifications-v1", "update-check-status-v1"})
+check("NO_SELF_UPDATER", not any(marker in dll for marker in (
+    b"NativeHttpRequest", b"StartUpdateCheck", b"UpdateFeedHeaders", b"DesiredPostId",
+    b"ReportAvailableAsync", b"ReportUpToDateAsync", "api.github.com".encode("utf-16le"))))
 # 重打包只能调单参 CreateEntry：带 CompressionLevel 的重载在游戏裁剪过的运行时里不存在（实机 Method not found），
 # 宿主自己写包也只用单参。DLL 元数据里再出现这个名字，就说明那处调用被改回去了。
 check("DLL_AVOIDS_COMPRESSION_LEVEL", (b"CompressionLevel" not in dll))
@@ -117,51 +113,11 @@ check("METADATA_HOST_VALID", (
     and 0 < len(mod_author) <= 32
     and 0 < len(version) <= 32 and bool(SEMVER.match(version))))
 
-# 更新源：模组每次启动查本仓库最新的 GitHub Release（tag 名当最新版、Release 页当下载页）。
-# 这几条发布前必须都 True——地址里的占位没填、忘了带 User-Agent、或者仓库改过名，
-# 线上表现都是同一个：永远「已最新」，玩家看不到提醒。
-# 更新检测拆到了 Scripts/MusicBoxUpdate.cs，两个文件一起当"模组源码"扫，闸门不认文件在哪。
-entry_src = "".join((proj / "Scripts" / name).read_text(encoding="utf-8")
-                    for name in ("MusicBoxEntry.cs", "MusicBoxUpdate.cs"))
-feed_url = ""
-for src_line in entry_src.splitlines():
-    if "api.github.com" in src_line and '";' in src_line:
-        feed_url = src_line.split('"')[1]
-        break
-out.append("FEED_URL: %s" % feed_url)
-check("FEED_URL_NO_PLACEHOLDER", (bool(feed_url) and not any(
-    token in feed_url for token in ("OWNER", "REPO", "<", " "))))
-check("FEED_IS_LATEST_RELEASE_API", feed_url.endswith("/releases/latest"))
-check("FEED_SENDS_USER_AGENT", ('"User-Agent: ' in entry_src))
-check("FEED_NO_LEGACY_FILE", (not (proj / "update.txt").exists()))
-
-# 模组只许连本仓库：官网接口一次都不许由模组自己发（不发 POST、也不反射去调游戏的检查入口），
-# 所以这里反过来验源码里既没有官网地址、也没有 POST/反射调用的痕迹。
-check("OFFICIAL_URL_NOT_IN_SOURCE", ("api.pvzhe.com" not in entry_src
-    and "check_update_mods" not in entry_src))
-check("NO_SELF_OFFICIAL_REQUEST", ("RequestRaw(" not in entry_src
-    and "CheckModUpdates" not in entry_src and "ModUpdateCheckPending" not in entry_src))
-# 「关闭」必须连游戏那次官网请求也退掉：DesiredPostId() 按渠道交回空串，写进包里的 postId。
-# 只验两条都空/只验一项都不够，所以这里同时要求空串分支和写回都还在。
-check("POST_ID_WITHDRAW_ON_OFF", ("DesiredPostId() => ReadUpdateChannel() == ChannelOff ? \"\" : OfficialPostId" in entry_src
-    and 'root["postId"] = postId;' in entry_src))
-# 发请求的那一句只许挂在 github 分支上：off / official 两条都在 StartUpdateCheck 里提前 return，
-# 所以全篇只应该看到两处 GitHub 发起——一次首发改、一次 3 秒重试，多一处就是有别的路径偷偷联网了。
-check("GITHUB_REQUEST_ONLY_PATH", (entry_src.count("_updateRequest.Request(UpdateFeedUrl") == 2
-    and entry_src.count("StartGitHubCheck();") == 1))
-# 清完包要还得把投稿 ID 还原回去，所以源码里那份常量和 mod.json 的 postId 必须是同一个值：
-# 只改了一边（换绑投稿忘了改源码，或反过来）就等于「关闭」一次就再也回不到官网检查。
-check("POST_ID_AGREES_WITH_SOURCE", ('OfficialPostId = "%s"' % post_id in entry_src))
-check("NO_BETA_CHANNEL_LEFT", (b"officialBeta" not in man_raw and "officialBeta" not in entry_src
-    and b"officialBeta" not in dll))
-
-# 「关于」页那个仓库链接必须和更新源指向同一个仓库：仓库改名/搬家时只改了一处的话，
-# 玩家在游戏里点开的就是 404 页面，而更新提醒看着一切正常。两边都从原文里抓，不做拼接。
-repo_link = re.search(r"\[url=(https://github\.com/[0-9A-Za-z._/-]+)\]", about_line)
-feed_slug = re.search(r"https://api\.github\.com/repos/([0-9A-Za-z._-]+/[0-9A-Za-z._-]+)/", feed_url)
-out.append("ABOUT_REPO_LINK: %s" % (repo_link.group(1) if repo_link else "缺失"))
-check("ABOUT_REPO_MATCHES_FEED", bool(repo_link and feed_slug
-    and repo_link.group(1).rstrip("/").endswith("/" + feed_slug.group(1))))
+check("OFFICIAL_POST_ID", man.get("postId") == "2")
+check("OFFICIAL_LINKS_ONLY", all(
+    re.fullmatch(r"https://www\.pvzhe\.com/mods/[1-9][0-9]*", url)
+    for item in man["settings"]
+    for url in re.findall(r"\[url=([^\]]*)\]", item.get("content", ""), re.I)))
 
 out.append("PLAY_INSTRUCTIONS_LEN: %d" % len(man.get("playInstructions", "")))
 out.append("RESUME_LINE_IN_121_BLOCK: %s" % ("修复：从载入界面" in block_121))

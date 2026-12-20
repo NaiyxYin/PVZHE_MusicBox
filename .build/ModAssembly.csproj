@@ -18,7 +18,6 @@
 
   <ItemGroup>
     <Compile Include="..\Scripts\MusicBoxEntry.cs" />
-    <Compile Include="..\Scripts\MusicBoxUpdate.cs" />
     <Compile Include="..\Scripts\MusicBoxPlayer.cs" />
     <Compile Include="..\Scripts\MusicBoxPlayerSettings.cs" />
     <Compile Include="..\Scripts\MusicBoxPlayerGesture.cs" />

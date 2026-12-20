@@ -428,7 +428,7 @@ for folder in (".build/TEMP", "Scripts", "dist"):
     (fixture / folder).mkdir(parents=True, exist_ok=True)
 verify = (proj / ".build/verify.py").read_text(encoding="utf-8")
 (fixture / ".build/verify.py").write_text(verify, encoding="utf-8")
-for name in ("mod.json", "changelog.txt", "Scripts/MusicBoxEntry.cs", "Scripts/MusicBoxUpdate.cs", "Scripts/MusicBoxPlayer.cs"):
+for name in ("mod.json", "changelog.txt", "Scripts/MusicBoxEntry.cs", "Scripts/MusicBoxPlayer.cs"):
     (fixture / name).write_bytes((proj / name).read_bytes())
 manifest = json.loads((proj / "mod.json").read_text(encoding="utf-8"))
 pkg = fixture / "dist" / (manifest["id"] + "-" + manifest["version"] + ".pmod")
@@ -453,6 +453,10 @@ def verify_code(expected):
 
 package(manifest)
 verify_code(0)
+manifest["settings"].append({"key": "updateChannel"})
+package(manifest)
+assert "NO_UPDATE_CHANNEL" in verify_code(1)
+manifest["settings"].pop()
 manifest["playInstructions"] = ""
 package(manifest)
 assert "PI_HAS_FORMAT_HINT" in verify_code(1)

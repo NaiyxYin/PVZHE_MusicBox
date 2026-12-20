@@ -87,7 +87,6 @@ def main():
     run(["dotnet", "run", "--project", str(BUILD / "validate"), *run_flags, "--", "mod.json"],
         "离线校验 settings 声明")
 
-    run([sys.executable, str(BUILD / "semver_probe.py")], "版本规则回归测试")
     run([sys.executable, str(BUILD / "regression.py")], "配置与指纹回归测试")
 
     for bgm in args.probe:

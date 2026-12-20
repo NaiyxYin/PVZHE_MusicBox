@@ -38,10 +38,6 @@ namespace MusicBoxMod
     // 每秒的核对定时器会比对目录指纹，变了就整轮重载。
     // 所有作为“音乐”加载的音频都会强制循环播放。
     // 面板保存后 settings.Changed 会触发整轮重载并刷新已缓存的播放器，主菜单等处即时切歌。
-    // 每次启动按「关于」页的「检测更新渠道」下拉走一次检查（关闭 / 官网 / Github，默认 Github）：
-    // 版本号一律按严格 semver 比大小（预发布排在同号正式版之前，构建元数据不比）；
-    // 有新版一律上报游戏的统一更新提醒（多 Mod 汇总成一份提醒；反射探测、编译期不依赖该 API；
-    // 游戏版本较旧没有这套通道时只在日志里说明，不自带弹窗）。任何失败都只在日志里说明，不打扰玩家。
     public sealed partial class MusicBoxEntry : IXWModRuntimeEntry
     {
         // 宿主不同版本将 Instance 公开为字段或属性。只缓存读取方式，切换场景后要取当前实例。
@@ -253,7 +249,6 @@ namespace MusicBoxMod
             _generation++;
             // 初始化结束后宿主会冻结 Lifetime；预先登记统一清理，运行时不再向根作用域 Track。
             context.Lifetime.Track(Shutdown);
-            PrepareHostUpdates();
             ReserveDialogAudioKeys();
             InitializeMenuPlayer();
             _panelStamp = DateTime.MinValue;
@@ -296,7 +291,6 @@ namespace MusicBoxMod
                 SubscribeSettings();
                 StartPanelWatch();
                 SyncPackageDeclarations("启动");
-                StartUpdateCheck();
             }
             catch (Exception exception)
             {
@@ -309,9 +303,6 @@ namespace MusicBoxMod
             if (!_running)
                 return;
             _running = false;
-            _hostUpdates = null;
-            _reportAvailable = null;
-            _reportUpToDate = null;
             _generation++;
             if (GodotObject.IsInstanceValid(_panelTimer) && _panelTimeout != null)
                 _panelTimer.Timeout -= _panelTimeout;
@@ -322,7 +313,6 @@ namespace MusicBoxMod
             RestoreActiveDialogs();
             UnsubscribeSettings();
             UnhookSceneEvents();
-            FinishUpdateRequest();
             foreach (SceneSwap swap in _sceneSwaps)
                 RestoreSceneSwap(swap);
             var restoreKeys = new List<string>(_ownedKeys);
@@ -1381,10 +1371,7 @@ namespace MusicBoxMod
         // 改内存里的清单宿主看不见。所以这里把两样东西写回自己安装包：
         //   ① 四个界面曲目的 options（目录里实际扫到的文件名）；
         //   ② 「关于」页 aboutChangelog 的正文（包内 changelog.txt 去掉标题行后的全部正文，
-        //      这样更新记录只维护 changelog.txt 一处，展示项自动跟上）；
-        //   ③ 「关于 → 检测更新渠道=关闭」时把 postId 清空、另两档还原成仓库里绑定的投稿 ID。
-        //      游戏的官网检查只扫「包里有合法 postId」的 Mod，这是模组唯一能退出那次请求的办法；
-        //      改的是包体，游戏这次读的还是内存里的旧清单，所以效果从下一次启动起生效。
+        //      这样更新记录只维护 changelog.txt 一处，展示项自动跟上）。
         // 代价：包体哈希变了，本局 Mod 管理会标成「正在使用旧版本，重启后更新」，点「重启并应用」即恢复。
         private void SyncPackageDeclarations(string reason)
         {
@@ -1406,11 +1393,10 @@ namespace MusicBoxMod
             }
             _packageHash = originalHash;
             string changelog = ChangelogBody(ReadPackageEntry(package, ChangelogEntryName));
-            string postId = DesiredPostId();
             var signatureParts = new JsonArray();
             foreach (string stem in tracks)
                 signatureParts.Add(new JsonObject { ["value"] = stem, ["label"] = TrackLabel(stem) });
-            string signature = signatureParts.ToJsonString() + "#" + changelog + "#" + postId;
+            string signature = signatureParts.ToJsonString() + "#" + changelog;
             if (signature == _declaredSignature)
                 return;
 
@@ -1423,7 +1409,7 @@ namespace MusicBoxMod
                     _context.Warn("安装包里没有 mod.json，跳过面板声明同步。");
                     return;
                 }
-                switch (TryBuildManifestUpdate(manifest, tracks, changelog, postId, out string updated, out string error))
+                switch (TryBuildManifestUpdate(manifest, tracks, changelog, out string updated, out string error))
                 {
                     case ManifestUpdate.Matched:
                         _declaredSignature = signature;
@@ -1480,7 +1466,7 @@ namespace MusicBoxMod
 
         // 只动四个界面曲目项的 type/options/default，以及 aboutChangelog 的 content，其余字段原样保留。
         private ManifestUpdate TryBuildManifestUpdate(string manifest, List<string> tracks, string changelog,
-            string postId, out string updated, out string error)
+            out string updated, out string error)
         {
             updated = null;
             error = null;
@@ -1488,12 +1474,6 @@ namespace MusicBoxMod
             {
                 JsonNode root = JsonNode.Parse(manifest);
                 bool changed = false;
-                // 渠道=关闭时这里交进来的是空串：官网检查只扫得到带 postId 的包，清空就是退出那次检查。
-                if (postId != null && TextOf(root?["postId"]) != postId)
-                {
-                    root["postId"] = postId;
-                    changed = true;
-                }
                 JsonNode settings = root?["settings"];
                 if (settings == null)
                 {
