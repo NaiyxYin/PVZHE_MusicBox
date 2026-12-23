@@ -18,7 +18,8 @@ namespace MusicBoxMod
         private bool BlockingPlayerDialog(string screen)
         {
             if (!(HostInstance<DialogManager>.Read()?.HasOpenDialogs ?? false)) return false;
-            if (screen != "Shop" && screen != "Almanac") return true;
+            // 花园预载商店后，弹窗层还留有可见的动画渲染节点。只让真正显示的对话框拦截输入。
+            if (screen != "Shop" && screen != "Almanac" && screen != "ZenGarden") return true;
             foreach (Node node in _playerDialogs.Keys)
                 if (GodotObject.IsInstanceValid(node) && node.IsInsideTree() && !node.IsQueuedForDeletion()
                     && node is Control control && control.IsVisibleInTree()
@@ -52,6 +53,7 @@ namespace MusicBoxMod
                         return new PlayerContext("Shop", "menuShop", key, "商店");
                     }
                     return new PlayerContext("MainMenu", "menuMainMenu", "MainMenu", "主菜单");
+                case "ZenGarden": return new PlayerContext("ZenGarden", "menuZenGarden", "ZenGarden", "禅境花园");
                 case "LevelChoose": return new PlayerContext("LevelChoose", "menuLevelChoose", "ZenGarden", "选关");
                 case "LevelEditorStage": return new PlayerContext("LevelEditorStage", "menuLevelEditorStage", "ZenGarden", "自制关卡");
                 case "AwardSettlement": return new PlayerContext("AwardSettlement", "menuAwardSettlement", "ZenGarden", "结算");

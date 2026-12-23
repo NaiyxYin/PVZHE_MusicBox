@@ -67,6 +67,8 @@ namespace MusicBoxMod
             {
                 if (!GodotObject.IsInstanceValid(player) || player.IsQueuedForDeletion() || player.Stream == null) return true;
                 if (HostInstance<ResourceManager>.Read() == null || !HostInstance<ResourceManager>.Read().AUDIOS.TryGetValue(context.Key, out Resource current)) return true;
+                if (context.Screen == "ZenGarden" && originalPlaylistStream != null
+                    && ReferenceEquals(player.Stream, originalPlaylistStream)) return true;
                 // A host refresh can replace our private playlist copy with its original stream.
                 if (ReferenceEquals(current, registry) && ReferenceEquals(player.Stream, current)) return true;
                 // A known MusicBox scene/configuration update is not an external takeover.

@@ -116,18 +116,70 @@ namespace MusicBoxMod
                 int index = FindTrackIndex(orderModes, mode);
                 orderSelector.Select(index < 0 ? 3 : index);
             }
+            private AudioStreamPlayerMember pendingGarden;
+            private AudioStream pendingOriginal, pendingSong;
+
+            private AudioStream GardenSong()
+            {
+                foreach (var entry in owner._menuEntries)
+                    if (entry.Screen == "ZenGarden") return entry.Stream;
+                return null;
+            }
+
+            private static AudioStream PlaylistCopy(AudioStream source)
+            {
+                AudioStream copy = source?.Duplicate() as AudioStream;
+                if (copy is AudioStreamWav wav) wav.LoopMode = AudioStreamWav.LoopModeEnum.Disabled;
+                else if (copy is AudioStreamOggVorbis ogg) ogg.Loop = false;
+                else if (copy is AudioStreamMP3 mp3) mp3.Loop = false;
+                else { copy?.Dispose(); return null; }
+                return copy;
+            }
+
+            public void PrepareGarden(AudioStreamPlayerMember member)
+            {
+                if (disposed) return;
+                var copy = PlaylistCopy(GardenSong());
+                if (copy == null) return;
+                ClearPendingGarden();
+                pendingGarden = member;
+                pendingOriginal = member.Stream;
+                pendingSong = copy;
+                member.Stream = copy;
+                owner._context?.Log($"禅境花园首播已替换：时长={copy.GetLength():F2}s");
+            }
+
+            public void ClearPendingGarden()
+            {
+                if (pendingSong == null) return;
+                if (GodotObject.IsInstanceValid(pendingGarden) && ReferenceEquals(pendingGarden.Stream, pendingSong))
+                    ReplaceMusicStream(pendingGarden, pendingOriginal);
+                pendingSong.Dispose();
+                pendingGarden = null;
+                pendingOriginal = pendingSong = null;
+            }
+
             private void AttachPlaylist()
             {
                 playlistLease++; playlistEnded = false;
                 // Never change the shared cached AudioStream or vanilla BGM looping flags.
                 if (owner.ConfiguredMenuTrack(context.Setting) == OffOption) return;
-                AudioStream copy = player.Stream.Duplicate() as AudioStream;
-                if (copy is AudioStreamWav wav) wav.LoopMode = AudioStreamWav.LoopModeEnum.Disabled;
-                else if (copy is AudioStreamOggVorbis ogg) ogg.Loop = false;
-                else if (copy is AudioStreamMP3 mp3) mp3.Loop = false;
-                else { copy?.Dispose(); return; }
+                if (context.Screen == "ZenGarden" && ReferenceEquals(player, pendingGarden)
+                    && ReferenceEquals(player.Stream, pendingSong))
+                {
+                    // 首次 Play 已经使用独立副本，直接接续，不换流、不从零再播一次。
+                    originalPlaylistStream = pendingOriginal;
+                    playlistStream = pendingSong;
+                    pendingGarden = null;
+                    pendingOriginal = pendingSong = null;
+                    player.Finished += PlaylistFinished;
+                    return;
+                }
+                var copy = PlaylistCopy(context.Screen == "ZenGarden" ? GardenSong() : player.Stream);
+                if (copy == null) return;
                 originalPlaylistStream = player.Stream; playlistStream = copy;
-                float position = player.GetPlaybackPosition(); bool playing = player.Playing, wasPaused = player.StreamPaused;
+                float position = context.Screen == "ZenGarden" ? 0 : player.GetPlaybackPosition();
+                bool playing = player.Playing, wasPaused = player.StreamPaused;
                 player.Stream = copy; expected = copy;
                 player.Finished += PlaylistFinished;
                 if (playing) player.Play(position);
@@ -142,7 +194,8 @@ namespace MusicBoxMod
                     player.Finished -= PlaylistFinished;
                     if (OwnsPlayback)
                     {
-                        float position = player.GetPlaybackPosition(); bool playing = player.Playing, wasPaused = player.StreamPaused;
+                        float position = context.Screen == "ZenGarden" ? 0 : player.GetPlaybackPosition();
+                        bool playing = player.Playing, wasPaused = player.StreamPaused;
                         player.Stream = originalPlaylistStream; expected = originalPlaylistStream;
                         if (playing) player.Play(position);
                         player.StreamPaused = wasPaused;

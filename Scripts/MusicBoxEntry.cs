@@ -15,14 +15,14 @@ namespace MusicBoxMod
     // 玩家选择由游戏原生「Mod 配置」面板（mod.json 的 settings 声明）给出，每组第一项是总开关
     //   （关 = 整组回到游戏原声），组内条目用 visibleWhen 只在开关打开时显示：
     //   enableMenuGroup  → menuMainMenu / menuShop
-    //   enableLevelGroup → menuLevelChoose / menuAlmanac
+    //   enableLevelGroup → 选关、图鉴、自制关卡、结算、禅境花园
     // 音频一律从存档目录按**文件名约定**取，包内不携带任何音频：
     //   BGM 根目录：桌面 user://MusicBox/；安卓 Android/data/<游戏包名>/MusicBox/，递归扫描：
     //     任意音频文件名都是一个可选曲目，值就是文件名（不含扩展名）；
     //     文件名正好是战斗 BGM 键（Grasswalk 等，见 BattleBgmKeys）时额外覆盖该键。
-    //     主菜单/商店/选关/图鉴四项在面板里是下拉：mod.json 里只声明「原版（不替换）」这一项
+    //     各界面选曲项在面板里是下拉：mod.json 里只声明「原版（不替换）」这一项
     //     （宿主要求 enum 必须带非空 options），default 也是 off；
-    //     模组每次扫完目录把自己安装包里的这四组 options 写成实际读到的曲目
+    //     模组每次扫完目录把自己安装包里的各组 options 写成实际读到的曲目
     //     （见 SyncPackageDeclarations），所以刚丢进来的文件要等下次重启才进下拉。
     // 「关于」页是两段原生只读展示项（type: "text"），顺序为更新内容 → 作者与许可；
     //   三步用法写在 mod.json 的 playInstructions，由宿主显示在「Mod 管理 → 怎么玩」；
@@ -115,6 +115,7 @@ namespace MusicBoxMod
             ("menuMainMenu", "MainMenu"),
             ("menuShop", "Shop"),
             ("menuLevelChoose", "LevelChoose"),
+            ("menuZenGarden", "ZenGarden"),
             ("menuAlmanac", "Almanac"),
             ("menuLevelEditorStage", "LevelEditorStage"),
             ("menuAwardSettlement", "AwardSettlement"),
@@ -127,6 +128,7 @@ namespace MusicBoxMod
                 ["menuMainMenu"] = MenuGroupSwitch,
                 ["menuShop"] = MenuGroupSwitch,
                 ["menuLevelChoose"] = LevelGroupSwitch,
+                ["menuZenGarden"] = LevelGroupSwitch,
                 ["menuAlmanac"] = LevelGroupSwitch,
                 ["menuLevelEditorStage"] = LevelGroupSwitch,
                 ["menuAwardSettlement"] = LevelGroupSwitch,
@@ -138,6 +140,7 @@ namespace MusicBoxMod
         {
             KeyOverride,
             SceneSwap,
+            PlayerOnly,
             DialogHook
         }
 
@@ -156,6 +159,7 @@ namespace MusicBoxMod
                 ["MainMenu"]    = new ScreenDef(ScreenMode.KeyOverride, "MainMenu", null),
                 ["Almanac"]     = new ScreenDef(ScreenMode.SceneSwap, "ChooseYourSeeds", null),
                 ["LevelChoose"] = new ScreenDef(ScreenMode.SceneSwap, "ZenGarden", null),
+                ["ZenGarden"] = new ScreenDef(ScreenMode.PlayerOnly, "ZenGarden", null),
                 ["LevelEditorStage"] = new ScreenDef(ScreenMode.SceneSwap, "ZenGarden", null),
                 ["AwardSettlement"] = new ScreenDef(ScreenMode.SceneSwap, "ZenGarden", null),
                 ["Shop"]        = new ScreenDef(ScreenMode.DialogHook, "MainMenu", "MainMenu"),
@@ -771,6 +775,9 @@ namespace MusicBoxMod
                         if (SetMusicKey(def.GameKey, stream))
                             _appliedMusicKeys.Add(def.GameKey);
                         break;
+                    case ScreenMode.PlayerOnly:
+                        // 花园播放内置资源，只让播放器读取选曲，保留共享的 ZenGarden 注册项。
+                        break;
                     case ScreenMode.SceneSwap:
                         _sceneSwaps.Add(new SceneSwap
                         {
@@ -1158,6 +1165,7 @@ namespace MusicBoxMod
             if (_tree == null)
                 return;
             _tree.NodeAdded += OnNodeAdded;
+            _tree.NodeAdded += OnGardenAudioAdded;
             _tree.ProcessFrame += OnResumeFrame;
             _hooked = true;
             Callable.From(EnsurePlayerMounted).CallDeferred();
@@ -1190,8 +1198,10 @@ namespace MusicBoxMod
             if (_hooked && GodotObject.IsInstanceValid(_tree))
             {
                 _tree.NodeAdded -= OnNodeAdded;
+                _tree.NodeAdded -= OnGardenAudioAdded;
                 _tree.ProcessFrame -= OnResumeFrame;
             }
+            _menuPlayer?.ClearPendingGarden();
             _resumeSeen.Clear();
             _hooked = false;
             _tree = null;
@@ -1242,11 +1252,25 @@ namespace MusicBoxMod
             }
         }
 
+        // MemberFind 先设置 Stream、AddChild，再缓存并 Play。只处理新节点，跳过重载时的场景遍历。
+        private void OnGardenAudioAdded(Node node)
+        {
+            if (!_running || node is not AudioStreamPlayerMember member || member.type != AudioManagerEnum.TYPE.MUSIC
+                || SceneManager.CurrentScene != "ZenGarden" || member.Playing || member.Stream == null
+                || member.GetParent() != HostInstance<AudioManager>.Read()) return;
+            var resources = HostInstance<ResourceManager>.Read();
+            if (resources == null || !resources.AUDIOS.TryGetValue("ZenGarden", out var garden)
+                || !ReferenceEquals(member.Stream, garden)) return;
+            _menuPlayer?.PrepareGarden(member);
+        }
+
         private void OnNodeAdded(Node node)
         {
             if (_running && node != null) TrackPlayerDialog(node);
             // Ordinary option/help dialogs do not release or restart music. Explicit
             // Shop/Almanac handoffs retain their existing independent selections.
+            // 花园预加载的商店沿用花园音乐，不能触发主菜单商店的停播与还原。
+            if (node is Shop && SceneManager.CurrentScene == "ZenGarden") return;
             if (node is Shop || node is Almanac)
                 _menuPlayer?.Suspend();
             if (!_running || node == null || _screenExits.ContainsKey(node)
@@ -1291,6 +1315,8 @@ namespace MusicBoxMod
         private static bool MatchesScreen(Node node, string screen) => screen switch
         {
             "LevelChoose" => node is LevelChoose,
+            // 兼容不含 ZenGardenScreen 类型的旧版宿主程序集。
+            "ZenGarden" => node.GetType().Name == "ZenGardenScreen",
             "LevelEditorStage" => node is LevelEditorStage,
             "AwardSettlement" => node is AwardSettlement,
             "Shop" => node is Shop,
@@ -1369,7 +1395,7 @@ namespace MusicBoxMod
         // 原生「Mod 配置」的下拉与只读展示项都只认磁盘上 .pmod 里写的声明：面板每次打开都会
         // FindPlayerSettingsPackage → ScanMods 重新解析包体（XWModToolsPanel.Settings.cs:48-54），
         // 改内存里的清单宿主看不见。所以这里把两样东西写回自己安装包：
-        //   ① 四个界面曲目的 options（目录里实际扫到的文件名）；
+        //   ① 各界面曲目的 options（目录里实际扫到的文件名）；
         //   ② 「关于」页 aboutChangelog 的正文（包内 changelog.txt 去掉标题行后的全部正文，
         //      这样更新记录只维护 changelog.txt 一处，展示项自动跟上）。
         // 代价：包体哈希变了，本局 Mod 管理会标成「正在使用旧版本，重启后更新」，点「重启并应用」即恢复。
@@ -1464,7 +1490,7 @@ namespace MusicBoxMod
 
         private enum ManifestUpdate { Matched, Changed, Failed }
 
-        // 只动四个界面曲目项的 type/options/default，以及 aboutChangelog 的 content，其余字段原样保留。
+        // 只动各界面曲目项的 type/options/default，以及 aboutChangelog 的 content，其余字段原样保留。
         private ManifestUpdate TryBuildManifestUpdate(string manifest, List<string> tracks, string changelog,
             out string updated, out string error)
         {

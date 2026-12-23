@@ -239,9 +239,12 @@ namespace MusicBoxMod
             private void SceneChanging(string target)
             {
                 RememberPlayback();
-                if (target != "MainMenu" && target != "LevelChoose" && target != "LevelEditorStage" && target != "AwardSettlement") resumePending = false;
+                if (target != "MainMenu" && target != "ZenGarden" && target != "LevelChoose" && target != "LevelEditorStage" && target != "AwardSettlement") resumePending = false;
                 transitionSource = tree.CurrentScene ?? ReadySceneRoot(context?.Screen ?? SceneManager.CurrentScene);
                 startRequested = false;
+                // 花园与选关共用 ZenGarden。退场时先停掉自己控制的流，避免还原旧播放器时抢播原声。
+                if (context?.Key == "ZenGarden" && (context.Screen == "ZenGarden" || target == "ZenGarden")
+                    && OwnsPlayback) player.Stop();
                 transitioning = true; Suspend(); root.Hide();
             }
             public void Suspend() { CloseAndroidChoices(); CancelGesture(); Release(); active = false; }
@@ -340,7 +343,16 @@ namespace MusicBoxMod
             private void Acquire()
             {
                 if (!Available() || blocked || context == null) return;
-                var found = HostInstance<AudioManager>.Read()?.MemberFind(context.Key, AudioManagerEnum.TYPE.MUSIC);
+                var audio = HostInstance<AudioManager>.Read();
+                if (audio == null) return;
+                AudioStreamPlayerMember found;
+                if (context.Screen == "ZenGarden")
+                {
+                    // 复用入树时已拦截的播放器，避免 MemberFind 重置内置音轨。
+                    if (!audio.audioMemberDictionary.TryGetValue(AudioManagerEnum.TYPE.MUSIC, out var music)
+                        || !music.TryGetValue(context.Key, out found)) return;
+                }
+                else found = audio.MemberFind(context.Key, AudioManagerEnum.TYPE.MUSIC);
                 if (!GodotObject.IsInstanceValid(found) || found.IsQueuedForDeletion() || found.Stream == null) return;
                 if (!found.Playing && !found.StreamPaused && !startRequested) return;
                 player = found; expected = player.Stream;
@@ -547,7 +559,7 @@ namespace MusicBoxMod
             public void Dispose()
             {
                 if (disposed) return;
-                CloseAndroidChoices(); ReleaseInputShield(); Release(); gesture.Cancel(); disposed = true;
+                CloseAndroidChoices(); ReleaseInputShield(); ClearPendingGarden(); Release(); gesture.Cancel(); disposed = true;
                 tree.ProcessFrame -= Tick;
                 if (GodotObject.IsInstanceValid(window)) window.FocusExited -= CancelGesture;
                 if (HostInstance<SceneManager>.Read() != null) HostInstance<SceneManager>.Read().OnSceneChange -= SceneChanging;
