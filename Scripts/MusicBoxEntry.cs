@@ -1264,6 +1264,9 @@ namespace MusicBoxMod
             _menuPlayer?.PrepareGarden(member);
         }
 
+        // 只接管进场前空闲的播放器，热重载时保留记录。
+        private AudioStreamPlayerMember _idleAlmanacMember;
+
         private void OnNodeAdded(Node node)
         {
             if (_running && node != null) TrackPlayerDialog(node);
@@ -1276,6 +1279,16 @@ namespace MusicBoxMod
             if (!_running || node == null || _screenExits.ContainsKey(node)
                 || !ScreenSettings.Any(pair => MatchesScreen(node, pair.Screen)))
                 return;
+            bool enteringAlmanac = node is Almanac && !node.IsNodeReady();
+            if (enteringAlmanac)
+            {
+                var audio = HostInstance<AudioManager>.Read();
+                _idleAlmanacMember = audio != null
+                    && audio.audioMemberDictionary.TryGetValue(AudioManagerEnum.TYPE.MUSIC, out var music)
+                    && music.TryGetValue("ChooseYourSeeds", out var member)
+                    && GodotObject.IsInstanceValid(member) && !member.IsQueuedForDeletion()
+                    && !member.Playing && !member.StreamPaused ? member : null;
+            }
             Action exit = () => OnScreenExiting(node);
             _screenExits.Add(node, exit);
             node.TreeExiting += exit;
@@ -1285,6 +1298,11 @@ namespace MusicBoxMod
                 if (!MatchesScreen(node, swap.Screen))
                     continue;
                 ApplySceneSwap(swap);
+                // 仅进场时补播，避免重载时打断暂停。
+                if (enteringAlmanac && swap.Applied && GodotObject.IsInstanceValid(_idleAlmanacMember)
+                    && _idleAlmanacMember.Stream == swap.Stream && !_idleAlmanacMember.Playing
+                    && !_idleAlmanacMember.StreamPaused)
+                    _idleAlmanacMember.Play();
             }
 
             foreach (DialogHook hook in _dialogHooks)
@@ -1305,7 +1323,8 @@ namespace MusicBoxMod
             foreach (SceneSwap swap in _sceneSwaps)
                 if (MatchesScreen(node, swap.Screen)
                     && !_screenExits.Keys.Any(other => GodotObject.IsInstanceValid(other) && MatchesScreen(other, swap.Screen)))
-                    RestoreSceneSwap(swap);
+                    RestoreSceneSwap(swap, closingAlmanac: node is Almanac);
+            if (node is Almanac) _idleAlmanacMember = null;
             foreach (DialogHook hook in _dialogHooks)
                 if (MatchesScreen(node, hook.Screen)
                     && !_screenExits.Keys.Any(other => GodotObject.IsInstanceValid(other) && MatchesScreen(other, hook.Screen)))
@@ -1337,7 +1356,7 @@ namespace MusicBoxMod
             RefreshMusicMember(swap.GameKey);
         }
 
-        private void RestoreSceneSwap(SceneSwap swap)
+        private void RestoreSceneSwap(SceneSwap swap, bool closingAlmanac = false)
         {
             var manager = HostInstance<ResourceManager>.Read();
             if (manager == null || !swap.Applied)
@@ -1345,6 +1364,13 @@ namespace MusicBoxMod
             if (manager.AUDIOS.TryGetValue(swap.GameKey, out Resource current) && ReferenceEquals(current, swap.Stream))
             {
                 if (_menuPlayer?.OwnedKey == swap.GameKey) _menuPlayer.Suspend();
+                // Suspend 先释放播放列表副本，再核对音轨，避免还原时把图鉴原声带回主菜单。
+                if (closingAlmanac && GodotObject.IsInstanceValid(_idleAlmanacMember)
+                    && _idleAlmanacMember.Stream == swap.Stream)
+                {
+                    _idleAlmanacMember.Stop();
+                    _idleAlmanacMember.ProcessMode = Node.ProcessModeEnum.Pausable;
+                }
                 if (swap.HasOriginal)
                     manager.AUDIOS[swap.GameKey] = swap.Original;
                 else
